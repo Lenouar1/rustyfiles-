@@ -922,6 +922,9 @@ pub fn push(root: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
 
 /// Pull (when the branch has an upstream) then push.
 pub fn sync(root: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
+    let _ = (root, on_progress);
+    bail!("offline build: git sync is disabled");
+    #[allow(unreachable_code)]
     require_remote(root)?;
     if let Some(b) = current_branch(root)
         && upstream_of(root, &b).is_some()
