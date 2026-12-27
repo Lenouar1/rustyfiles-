@@ -1025,8 +1025,25 @@ fn direct_web_url(query: &str) -> Option<String> {
     if authority.is_empty() || authority.contains('@') {
         return None;
     }
-    let host = authority.rsplit_once(':').filter(|(_, port)| !port.is_empty() && port.chars().all(|c| c.is_ascii_digit())).map(|(h, _)| h).unwrap_or(authority);
-    if !host.chars().any(|c| c.is_ascii_alphanumeric())
+    let (host, port) = if let Some(inner) = authority.strip_prefix('[') {
+        let (host, after) = inner.split_once(']')?;
+        let port = after.strip_prefix(':');
+        if after != "" && port.is_none() {
+            return None;
+        }
+        (host, port)
+    } else if let Some((host, port)) = authority.rsplit_once(':') {
+        if host.contains(':') {
+            (authority, None)
+        } else {
+            (host, Some(port))
+        }
+    } else {
+        (authority, None)
+    };
+    if host.is_empty()
+        || !host.chars().any(|c| c.is_ascii_alphanumeric())
+        || port.is_some_and(|p| p.parse::<u16>().is_err())
         || (inferred_scheme && host.eq_ignore_ascii_case("www."))
     {
         return None;
