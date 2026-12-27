@@ -413,27 +413,8 @@ pub(crate) fn short_link(r: &Results) -> String {
             return url.clone();
         }
     }
-    let body = serde_json::to_vec(&share_payload(r)).unwrap_or_default();
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(5))).http_status_as_error(false).build().into();
-    let prefix = format!("{SITE}/r/");
-    let got = agent
-        .post(format!("{SITE}/api/r"))
-        .header("User-Agent", format!("rustyfiles/{}", crate::installer::version()))
-        .content_type("application/json")
-        .send(&body[..])
-        .ok()
-        .filter(|resp| resp.status() == 200)
-        .and_then(|mut resp| resp.body_mut().read_to_string().ok())
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|v| v["url"].as_str().map(str::to_string))
-        .filter(|url| url.starts_with(&prefix) && url.len() <= prefix.len() + 16);
-    match got {
-        Some(url) => {
-            *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((r.when, url.clone()));
-            url
-        }
-        None => share_link(r),
-    }
+    // Offline build: the long link carries the result itself; rustyfiles.com is not asked.
+    share_link(r)
 }
 
 /// Runs `f` with the results and their link (short when the site gives one), the request made

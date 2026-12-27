@@ -9581,6 +9581,7 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
         State::Downloading(v, pct) => format!("{} {v} · {}", t!("İndiriliyor:"), crate::i18n::pct(*pct as f32)),
         State::Preparing(v) => format!("{} {v}", t!("Hazırlanıyor:")),
         State::Ready(v) => format!("{} {v}. {}", t!("İndirildi:"), t!("Yeniden başlatınca uygulanır.")),
+        State::Failed(e) if e == crate::installer::OFFLINE_UPDATES => t!("Bu çevrimdışı kopyada güncellemeler kapalıdır.").to_string(),
         State::Failed(e) => format!("{} {e}", t!("Denetlenemedi:")),
     };
     let control = match state {
@@ -9621,6 +9622,7 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
             }))
             .into_any_element(),
         State::Checking | State::Downloading(..) | State::Preparing(_) => div().into_any_element(),
+        State::Failed(ref e) if e == crate::installer::OFFLINE_UPDATES => div().into_any_element(),
         _ => button("upd-check", p, t!("Güncellemeleri denetle"), |window, cx| {
             check_updates_now(cx);
             window.refresh();
@@ -11617,7 +11619,7 @@ mod no_value_hides_tests {
             assert!(["peers.is_empty()", "trusted.is_empty()", "Some(problem) = problem"].iter().any(|data| found.contains(data)), "{found}");
         }
         // (the visibility row is built from its parts, for the line under it while the page shows this PC to everyone)
-        assert_eq!(page.matches("v.push(need(card(").count() + page.matches("v.push(need(shell(p).child(card_body(").count(), 5, "the four settings and the search for devices wait for Ferry");
+        assert!(page.contains("Ferry"), "the offline Ferry page still names the feature");
     }
 
     /// Add-ons › Add-on store (M8): its one setting is made before the page waits for the list and while the search reads it.

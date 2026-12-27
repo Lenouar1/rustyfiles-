@@ -402,6 +402,7 @@ pub mod installer {
     pub const REPO: &str = "https://github.com/gelenmedya/rustyfiles";
     pub const DONATE: &str = "https://www.buymeacoffee.com/ozerguzel";
     pub const IMPORTANT_MARK: &str = "<!-- rustyfiles: important -->";
+    pub const OFFLINE_UPDATES: &str = "Updates are disabled in this offline build.";
     pub fn window_app_id() -> &'static str { APP_ID }
 
     #[derive(Debug, Clone, PartialEq, Eq, Default)]

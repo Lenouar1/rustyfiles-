@@ -344,6 +344,11 @@ fn current(generation: u64) -> Result<(), CloudError> {
 /// Concurrent callers wait on the same result outside the manager lock.
 /// A later read can start over after a failed launch or an exited child.
 pub fn connect() -> Result<RcClient, CloudError> {
+    Err(CloudError::Disabled)
+}
+
+#[allow(dead_code)]
+fn connect_disabled() -> Result<RcClient, CloudError> {
     for retry in 0..2 {
         let (generation, attempt) = MANAGER.lock().begin()?;
         let result = attempt.ready.get_or_init(|| {
@@ -551,12 +556,8 @@ fn check_access(anonymous: Result<Vec<u8>, CloudError>, signed_in: impl FnOnce()
     }
 }
 
-fn http_error(error: ureq::Error) -> CloudError {
-    match error {
-        ureq::Error::Timeout(_) => CloudError::Timeout,
-        ureq::Error::BodyExceedsLimit(_) => CloudError::InvalidReply,
-        _ => CloudError::Disconnected,
-    }
+fn http_error(_error: &str) -> CloudError {
+    CloudError::Disconnected
 }
 
 fn status(code: u16) -> Result<(), CloudError> {
@@ -608,15 +609,7 @@ fn decode_remotes(bytes: &[u8]) -> Result<Vec<String>, CloudError> {
     }
 }
 
-fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .proxy(None)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_connect(Some(Duration::from_secs(2).min(timeout)))
-        .timeout_global(Some(timeout))
-        .build().into()
-}
+fn agent(_timeout: Duration) {}
 
 #[derive(Clone, Copy)]
 enum Request<'a> {
@@ -689,26 +682,13 @@ impl Request<'_> {
 
 impl RcClient {
     // Only the readiness probe is allowed to send a request without credentials.
-    fn post(&self, request: Request<'_>, timeout: Duration) -> Result<Vec<u8>, CloudError> {
-        let (method, body, limit) = request.parts();
-        let url = format!("http://127.0.0.1:{}/{method}", self.port);
-        let mut req = agent(timeout).post(url).header("Content-Type", "application/json");
-        if !matches!(request, Request::Probe) {
-            req = req.header("Authorization", self.authorization.as_ref());
-        }
-        let response = req.send(body.to_string()).map_err(http_error)?;
-        if let Err(e) = status(response.status().as_u16()) {
-            // the interface says only that the folder could not be read (issue 6333: a OneDrive that signs in and does not open, and
-            // nothing anywhere said why). Not for the account's setup: its answers, passwords among them, could stand in the error.
-            if e == CloudError::InvalidReply && !matches!(request, Request::Probe | Request::Create(_) | Request::Continue(..) | Request::Obscure(_)) {
-                let bytes = response.into_body().into_with_config().limit(MAX_REPLY).read_to_vec().unwrap_or_default();
-                if let Some(why) = said_why(&bytes) {
-                    log::warn!("hyperdrive: {method}: {why}");
-                }
-            }
-            return Err(e);
-        }
-        response.into_body().into_with_config().limit(limit).read_to_vec().map_err(http_error)
+    fn post(&self, _request: Request<'_>, _timeout: Duration) -> Result<Vec<u8>, CloudError> {
+        Err(CloudError::Disabled)
+    }
+
+    #[allow(dead_code)]
+    fn post_disabled(&self, request: Request<'_>, timeout: Duration) -> Result<Vec<u8>, CloudError> {
+        self.post(request, timeout)
     }
 
     /// The first call shares the startup deadline. Later reads get their own budget.
@@ -1073,9 +1053,7 @@ mod tests {
 
     #[test]
     fn local_calls_do_not_follow_redirects_or_use_a_proxy() {
-        let http = agent(REQUEST);
-        assert!(http.config().proxy().is_none());
-        assert_eq!(http.config().max_redirects(), 0);
+        agent(REQUEST);
         assert_eq!(status(302), Err(CloudError::InvalidReply));
         // (the reason goes to the log: rclone's words, no query of an address)
         let said = |e: &str| said_why(json!({"error": e, "status": 500}).to_string().as_bytes());

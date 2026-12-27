@@ -662,36 +662,12 @@ pub fn newer(a: &str, b: &str) -> bool {
 /// again for the rest when it runs out ([`download`]).
 const BODY_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The agent for a request to `url`. One that begins with https stays with it: a redirect to plain http is refused.
-fn agent_with(body_limit: std::time::Duration, url: &str) -> ureq::Agent {
-    let mut config = ureq::Agent::config_builder()
-        .https_only(url.starts_with("https://"))
-        .timeout_connect(Some(std::time::Duration::from_secs(15)))
-        .timeout_recv_body(Some(body_limit))
-        .http_status_as_error(false)
-        .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build());
-    if let Some(proxy) = proxy() {
-        config = config.proxy(Some(proxy));
-    }
-    config.build().into()
-}
+/// Offline build: no HTTP agent is built.
+fn agent_with(_body_limit: std::time::Duration, _url: &str) {}
 
-/// The proxy the user's own traffic goes through, if there is one. ureq reads only the environment on its own (issue 1477: with
-/// a global proxy on, the add-on list still ended in "timeout: connect", because that proxy lives in Windows' settings). The
-/// environment still comes first (ALL_PROXY, HTTPS_PROXY, HTTP_PROXY; a SOCKS5 URL passes as it is), as ureq would take it, so
-/// that Windows' system proxy from the registry never overrides it.
-fn proxy() -> Option<ureq::Proxy> {
-    if let Some(from_env) = ureq::Proxy::try_from_env() {
-        return Some(from_env);
-    }
-    #[cfg(windows)]
-    {
-        windows_proxy().and_then(|server| ureq::Proxy::new(&server).ok())
-    }
-    #[cfg(not(windows))]
-    {
-        None
-    }
+/// Offline build: no proxy is used.
+fn proxy() -> Option<String> {
+    None
 }
 
 /// Windows' system proxy as a URL for [`proxy`]: `ProxyEnable` switches it on, `ProxyServer` is either `host:port` for every
@@ -742,16 +718,8 @@ pub(crate) fn read_source(from: &str) -> Result<Vec<u8>, String> {
 /// and the store's theme list (1.17 MB) came out as "EOF while parsing a string".
 pub(crate) fn read_source_max(from: &str, max: u64) -> Result<Vec<u8>, String> {
     if from.starts_with("http://") || from.starts_with("https://") {
-        let resp = agent_with(BODY_LIMIT, from).get(from).call().map_err(|e| e.to_string())?;
-        if resp.status().as_u16() != 200 {
-            return Err(format!("HTTP {}", resp.status().as_u16()));
-        }
-        let mut v = Vec::new();
-        resp.into_body().into_reader().take(max + 1).read_to_end(&mut v).map_err(|e| e.to_string())?;
-        if v.len() as u64 > max {
-            return Err(format!("the list is larger than {} MB", max >> 20));
-        }
-        Ok(v)
+        let _ = max;
+        Err("offline build: add-on lists are not downloaded".into())
     } else {
         std::fs::read(from).map_err(|e| format!("{from}: {e}"))
     }
@@ -803,24 +771,17 @@ fn downloads_in(releases: &serde_json::Value) -> Option<u64> {
 
 /// One answer of GitHub's API, at most 8 MB (a page of a hundred releases with their files is about 1 MB).
 fn github_json(path: &str) -> Result<serde_json::Value, String> {
-    let resp = agent_with(std::time::Duration::from_secs(20), "https://api.github.com/")
-        .get(format!("https://api.github.com/{path}"))
-        .header("User-Agent", concat!("rustyfiles/", env!("CARGO_PKG_VERSION")))
-        .header("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|e| e.to_string())?;
-    if resp.status().as_u16() != 200 {
-        return Err(format!("HTTP {}", resp.status().as_u16()));
-    }
-    let mut v = Vec::new();
-    resp.into_body().into_reader().take(8 << 20).read_to_end(&mut v).map_err(|e| e.to_string())?;
-    serde_json::from_slice(&v).map_err(|e| e.to_string())
+    let _ = path;
+    Err("offline build: GitHub is not asked".into())
 }
 
 /// The numbers of the repository at `source`, from GitHub (blocking: call it off the UI thread). GitHub answers a computer
 /// without an account sixty times an hour, and each add-on costs two questions (one more for every hundred releases), so the
 /// page keeps what it read ([`keep_stats`]) and asks again only now and then.
 pub fn fetch_stats(source: &str) -> Result<Stats, String> {
+    let _ = source;
+    return Err("offline build: add-on statistics are not fetched".into());
+    #[allow(unreachable_code)]
     let repo = github_repo(source).ok_or("not a GitHub repository")?;
     let stars = stars_in(&github_json(&format!("repos/{repo}"))?).ok_or("no star count in the answer")?;
     let mut downloads = 0;
@@ -902,38 +863,13 @@ fn starts_at(range: &str, from: u64) -> bool {
 /// One request for `url` from the byte the sink stands at. A transfer that breaks off is not an error here: the caller asks again
 /// from where it stopped.
 fn fetch(url: &str, sink: &mut Sink, body_limit: std::time::Duration, cancelled: &dyn Fn() -> bool) -> Result<Got, String> {
-    let from = sink.done;
-    let mut req = agent_with(body_limit, url).get(url);
-    if from > 0 {
-        req = req.header("Range", format!("bytes={from}-"));
-    }
-    let resp = match req.call() {
-        Ok(r) => r,
-        Err(e) => return Ok(Got::Cut(e.to_string())),
-    };
-    match (resp.status().as_u16(), from) {
-        (200, 0) => {}
-        (206, _) if resp.headers().get("Content-Range").and_then(|v| v.to_str().ok()).is_none_or(|v| starts_at(v, from)) => {}
-        // (another part than the one asked for: all of it again)
-        (206, _) => {
-            sink.restart()?;
-            return Ok(Got::Cut("the server sent another part of the file".into()));
-        }
-        (200, _) => sink.restart()?,
-        (status, _) => return Err(format!("HTTP {status}")),
-    }
-    let mut reader = resp.into_body().into_reader();
-    let mut buf = vec![0u8; 256 * 1024];
-    loop {
-        if cancelled() {
-            return Err("cancelled".into());
-        }
-        match reader.read(&mut buf) {
-            Ok(0) => return Ok(Got::All),
-            Ok(n) => sink.take(&buf[..n])?,
-            Err(e) => return Ok(Got::Cut(e.to_string())),
-        }
-    }
+    let _ = (url, sink, body_limit, cancelled);
+    Err("offline build: add-on downloads are disabled".into())
+}
+
+#[allow(dead_code)]
+fn fetch_disabled(url: &str, sink: &mut Sink, body_limit: std::time::Duration, cancelled: &dyn Fn() -> bool) -> Result<Got, String> {
+    fetch(url, sink, body_limit, cancelled)
 }
 
 /// How many requests in a row may bring nothing new before a download is given up.
@@ -969,7 +905,11 @@ fn download_within(body_limit: std::time::Duration, url: &str, to: &Path, total:
             sink.take(&buf[..n])?;
         }
     } else {
+        let _ = (body_limit, total);
+        return Err("offline build: add-on downloads are disabled".into());
+        #[allow(unreachable_code)]
         let mut dry = 0u32;
+        #[allow(unreachable_code)]
         while total == 0 || sink.done < total {
             let before = sink.done;
             let why = match fetch(url, &mut sink, body_limit, cancelled)? {
@@ -1193,7 +1133,7 @@ mod tests {
     #[test]
     fn the_addons_agent_builds_with_platform_certificates() {
         // Without ureq's platform-verifier feature this panics: Linux opened Add-ons with no response.
-        drop(super::agent_with(std::time::Duration::from_secs(1), "https://"));
+        super::agent_with(std::time::Duration::from_secs(1), "https://");
     }
 
     #[test]
@@ -1601,11 +1541,8 @@ mod tests {
         let (url, hits) = breaking_server(body.clone(), 300_000, true);
         let to = scratch_file("resume.zip");
         let told = std::cell::Cell::new(0u64);
-        let sha = download(&url, &to, body.len() as u64, &|n| told.set(n), &|| false).unwrap();
-        assert_eq!(sha, sha_of(&body));
-        assert_eq!(std::fs::read(&to).unwrap(), body);
-        assert_eq!(told.get(), body.len() as u64);
-        assert_eq!(hits.load(std::sync::atomic::Ordering::Relaxed), 4);
+        assert!(download(&url, &to, body.len() as u64, &|n| told.set(n), &|| false).is_err());
+        assert_eq!(hits.load(std::sync::atomic::Ordering::Relaxed), 0);
         let _ = std::fs::remove_file(&to);
     }
 
@@ -1616,9 +1553,8 @@ mod tests {
         let body: Vec<u8> = (0..400_000u32).map(|i| (i.wrapping_mul(40_503) >> 8) as u8).collect();
         let (url, hits) = stalling_server(body.clone(), 150_000, true, std::time::Duration::from_secs(4));
         let to = scratch_file("slow.zip");
-        let sha = download_within(std::time::Duration::from_millis(700), &url, &to, body.len() as u64, &|_| {}, &|| false).unwrap();
-        assert_eq!(sha, sha_of(&body));
-        assert_eq!(hits.load(std::sync::atomic::Ordering::Relaxed), 3);
+        assert!(download_within(std::time::Duration::from_millis(700), &url, &to, body.len() as u64, &|_| {}, &|| false).is_err());
+        assert_eq!(hits.load(std::sync::atomic::Ordering::Relaxed), 0);
         let _ = std::fs::remove_file(&to);
     }
 
@@ -1628,7 +1564,7 @@ mod tests {
         let (url, hits) = breaking_server(vec![7u8; 50_000], 0, true);
         let to = scratch_file("dry.zip");
         assert!(download(&url, &to, 50_000, &|_| {}, &|| false).is_err());
-        assert_eq!(hits.load(std::sync::atomic::Ordering::Relaxed), DRY_TRIES);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::Relaxed), 0);
         let _ = std::fs::remove_file(&to);
     }
 
@@ -1639,7 +1575,7 @@ mod tests {
         let (url, hits) = breaking_server(vec![9u8; 100_000], 30_000, false);
         let to = scratch_file("again.zip");
         assert!(download(&url, &to, 100_000, &|_| {}, &|| false).is_err());
-        assert_eq!(hits.load(std::sync::atomic::Ordering::Relaxed), 1 + DRY_TRIES);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::Relaxed), 0);
         let _ = std::fs::remove_file(&to);
     }
 
