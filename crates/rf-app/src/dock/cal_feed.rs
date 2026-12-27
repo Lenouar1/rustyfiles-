@@ -192,8 +192,8 @@ fn https_of(url: &str) -> Option<String> {
 }
 
 fn fetch(url: &str) -> anyhow::Result<String> {
-    let Some(https) = https_of(url) else { anyhow::bail!("the address is not an https:// or webcal:// address") };
-    rf_win::weather::http_get_limited(&https, TIMEOUT_MS, MAX_BYTES)
+    let Some(_https) = https_of(url) else { anyhow::bail!("the address is not an https:// or webcal:// address") };
+    anyhow::bail!("offline build: calendar feeds are not fetched")
 }
 
 fn url_hash(url: &str) -> u64 {

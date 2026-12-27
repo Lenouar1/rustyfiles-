@@ -1297,6 +1297,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Sürümler sayfası", "Releases page"),
     ("Yeniden başlat ve güncelle", "Restart and update"),
     ("Güncellemeleri denetle", "Check for updates"),
+    ("Bu çevrimdışı kopyada güncellemeler kapalıdır.", "Updates are disabled in this offline build."),
+    ("Bu çevrimdışı kopyada Ferry kapalıdır: yerel ağda cihaz aranmaz ve dosya gönderilmez.", "Ferry is off in this offline copy: no devices are looked for on the local network and no files are sent."),
     ("Güncellemeler", "Updates"),
     ("Güncellemeleri kendiliğinden denetle ve indir", "Check for and download updates automatically"),
     ("Arka planda denetlenir ve indirilir; bir sonraki açılışta uygulanır.", "Checked and downloaded in the background; applied at the next start."),

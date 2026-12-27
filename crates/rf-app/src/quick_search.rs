@@ -1020,12 +1020,13 @@ fn direct_web_url(query: &str) -> Option<String> {
         query.to_string()
     };
     // Parse for authority validation but keep the original spelling, including any fragment.
-    let uri = url.parse::<ureq::http::Uri>().ok()?;
-    let authority = uri.authority()?;
-    let host = authority.host();
-    if authority.as_str().contains('@')
-        || !host.chars().any(|c| c.is_ascii_alphanumeric())
-        || (host.len() < authority.as_str().len() && authority.port_u16().is_none())
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let host = authority.rsplit_once(':').filter(|(_, port)| !port.is_empty() && port.chars().all(|c| c.is_ascii_digit())).map(|(h, _)| h).unwrap_or(authority);
+    if !host.chars().any(|c| c.is_ascii_alphanumeric())
         || (inferred_scheme && host.eq_ignore_ascii_case("www."))
     {
         return None;

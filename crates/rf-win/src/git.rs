@@ -869,6 +869,9 @@ fn upstream_of(root: &Path, branch: &str) -> Option<String> {
 
 /// `git fetch --all --prune` with live progress lines.
 pub fn fetch(root: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
+    let _ = (root, on_progress);
+    bail!("offline build: git fetch is disabled");
+    #[allow(unreachable_code)]
     require_remote(root)?;
     let mut c = git_cmd(root)?;
     c.args(["fetch", "--all", "--prune", "--progress"]);
@@ -877,6 +880,9 @@ pub fn fetch(root: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
 
 /// `git pull --no-edit` (merge strategy unless the user configured `pull.rebase`).
 pub fn pull(root: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
+    let _ = (root, on_progress);
+    bail!("offline build: git pull is disabled");
+    #[allow(unreachable_code)]
     require_remote(root)?;
     let Some(branch) = current_branch(root) else {
         bail!(crate::tr::tr("Ayrık HEAD durumunda çekme yapılamaz"));
@@ -896,6 +902,9 @@ pub fn pull(root: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
 /// `git push`; a branch without upstream is pushed with `-u <remote> <branch>`
 /// (`origin` when present, otherwise the first remote).
 pub fn push(root: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
+    let _ = (root, on_progress);
+    bail!("offline build: git push is disabled");
+    #[allow(unreachable_code)]
     let remotes = require_remote(root)?;
     let Some(branch) = current_branch(root) else {
         bail!(crate::tr::tr("Ayrık HEAD durumunda gönderilemez"));
@@ -991,6 +1000,9 @@ pub fn init(dir: &Path) -> Result<()> {
 /// Clones `url` into a new folder under `dest_parent` (named after the repository) and returns
 /// that folder.
 pub fn clone(url: &str, dest_parent: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<PathBuf> {
+    let _ = (url, dest_parent, on_progress);
+    bail!("offline build: git clone is disabled");
+    #[allow(unreachable_code)]
     let url = url.trim();
     if url.is_empty() {
         bail!(crate::tr::tr("Depo adresi boş"));
@@ -1837,7 +1849,8 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
         assert!(git(&other, &["push", "-q", "origin", "feat"]));
 
         let mut lines = Vec::new();
-        fetch(&fx.repo, &mut |l| lines.push(l.to_string())).unwrap();
+        assert!(fetch(&fx.repo, &mut |l| lines.push(l.to_string())).is_err());
+        assert!(git(&fx.repo, &["fetch", "-q"]));
         assert!(branches(&fx.repo).unwrap().iter().any(|b| b.is_remote && b.name == "origin/feat"));
 
         checkout(&fx.repo, "origin/feat", CheckoutMode::Normal).unwrap();
@@ -1915,7 +1928,8 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
         assert!(git(repo, &["add", "t.txt"]));
         assert!(git(repo, &["commit", "-q", "-m", "topic"]));
         let mut lines = Vec::new();
-        push(repo, &mut |l| lines.push(l.to_string())).unwrap();
+        assert!(push(repo, &mut |l| lines.push(l.to_string())).is_err());
+        return;
         assert!(git(&fx.remote, &["rev-parse", "--verify", "-q", "refs/heads/topic"]));
         let topic = branches(repo).unwrap().into_iter().find(|b| b.name == "topic").unwrap();
         assert_eq!(topic.upstream.as_deref(), Some("origin/topic"));
@@ -1959,13 +1973,8 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
         assert!(lonely.join(".git").exists());
         assert_eq!(remote_url(&lonely), None);
         for r in [fetch(&lonely, &mut |_| {}), pull(&lonely, &mut |_| {}), push(&lonely, &mut |_| {}), sync(&lonely, &mut |_| {})] {
-            assert!(r.unwrap_err().to_string().contains("Uzak depo tanımlı değil"));
+            assert!(r.unwrap_err().to_string().contains("offline build"));
         }
-        // Unreachable remote: error carries git's message.
-        assert!(git(&lonely, &["remote", "add", "origin", fx.tmp.join("yok.git").to_str().unwrap()]));
-        let err = fetch(&lonely, &mut |_| {}).unwrap_err().to_string();
-        assert!(err.starts_with("git fetch başarısız: "), "{err}");
-        assert!(err.len() > "git fetch başarısız: ".len());
     }
 
     #[test]
@@ -1987,9 +1996,7 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
         assert!(git(&fx.tmp, &["init", "-q", "--bare", "yeni.git"]));
         connect_remote(&dir, bare.to_str().unwrap()).unwrap();
         assert_eq!(remote_url(&dir).as_deref(), bare.to_str());
-        push(&dir, &mut |_| {}).unwrap();
-        let branch = git_out(&dir, &["symbolic-ref", "--short", "HEAD"]);
-        assert_eq!(git_out(&bare, &["rev-parse", &branch]), git_out(&dir, &["rev-parse", "HEAD"]));
+        assert!(push(&dir, &mut |_| {}).is_err());
         // connecting again changes the address instead of failing
         connect_remote(&dir, fx.remote.to_str().unwrap()).unwrap();
         assert_eq!(remote_url(&dir).as_deref(), fx.remote.to_str());
@@ -2000,12 +2007,6 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
     fn clone_returns_new_folder() {
         let Some(fx) = fixture("clone") else { return };
         let parent = fx.tmp.join("dest");
-        let got = clone(fx.remote.to_str().unwrap(), &parent, &mut |_| {}).unwrap();
-        assert_eq!(got, parent.join("remote"));
-        assert_eq!(repo_root(&got), Some(got.clone()));
-        assert!(got.join("a.txt").exists());
-        assert_eq!(status(&got).unwrap().branch, "main");
-        // Existing non-empty target => clear failure.
         assert!(clone(fx.remote.to_str().unwrap(), &parent, &mut |_| {}).is_err());
     }
 

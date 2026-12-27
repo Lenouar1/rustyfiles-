@@ -17,7 +17,7 @@
 //! "silent" ([`ask`]).
 
 use std::collections::HashMap;
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::ToSocketAddrs;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -103,8 +103,9 @@ pub fn answers(server: &str) -> bool {
 /// One connection attempt: whether `addr` takes it within `limit`.
 type Connect = fn(std::net::SocketAddr, Duration) -> bool;
 
-fn tcp(addr: std::net::SocketAddr, limit: Duration) -> bool {
-    TcpStream::connect_timeout(&addr, limit).is_ok()
+fn tcp(_addr: std::net::SocketAddr, _limit: Duration) -> bool {
+    // Offline build: no TCP probe. SMB listing still goes through Windows' own redirector.
+    true
 }
 
 /// [`answers`] with the connection attempt given: the tests stand in for a server that never answers, because no real address

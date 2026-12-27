@@ -1,0 +1,52 @@
+name: Offline portable Windows x64
+
+# Builds the offline Windows x64 release and packs it as a ready-to-run portable zip.
+# Layout matches Velopack's portable zip: root rustyfiles.exe (our launcher), a `.portable`
+# marker so settings stay beside the app, and the program files in `current\`.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    name: rustyfiles-offline-win-x64-portable
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - name: Build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: release-x64
+          save-if: false
+      - name: Build
+        run: cargo build --release --locked -p rf-app -p rf-dialog -p rf-shellguard -p rf-elevate -p rf-launcher
+      - name: Pack portable zip
+        shell: pwsh
+        run: |
+          $root = "rustyfiles-offline-win-x64-portable"
+          New-Item -ItemType Directory "$root/current" | Out-Null
+          $a = "target/release"
+          Copy-Item "$a/rustyfiles.exe", "$a/directlook.exe", "$a/rustyfiles-shellguard.exe", "$a/rustyfiles-elevated.exe", "$a/rustyfiles_dialog.dll" "$root/current"
+          Copy-Item LICENSE "$root/current"
+          Copy-Item "$a/rustyfiles-launcher.exe" "$root/rustyfiles.exe"
+          New-Item -ItemType File "$root/.portable" | Out-Null
+          if (-not (Test-Path "$root/.portable")) { throw ".portable marker missing" }
+          if (-not (Test-Path "$root/current/rustyfiles.exe")) { throw "current/rustyfiles.exe missing" }
+          if (-not (Test-Path "$root/current/rustyfiles_dialog.dll")) { throw "current/rustyfiles_dialog.dll missing" }
+          Push-Location $root
+          Compress-Archive -Path @("rustyfiles.exe", ".portable", "current") -DestinationPath "..\$root.zip"
+          Pop-Location
+          Get-ChildItem -Force -Recurse $root | Select-Object FullName
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustyfiles-offline-win-x64-portable
+          path: rustyfiles-offline-win-x64-portable.zip
+          if-no-files-found: error

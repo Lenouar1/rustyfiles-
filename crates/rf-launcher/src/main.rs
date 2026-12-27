@@ -18,12 +18,18 @@ use std::process::{Command, ExitCode};
 fn main() -> ExitCode {
     let Ok(me) = std::env::current_exe() else { return ExitCode::FAILURE };
     let update = me.with_file_name("Update.exe");
-    if !update.exists() {
+    // Offline portable copies have no Velopack Update.exe: start current\rustyfiles.exe directly.
+    let program = if update.exists() { update } else { me.with_file_name("current").join("rustyfiles.exe") };
+    if !program.exists() {
         return ExitCode::FAILURE;
+    }
+    let mut cmd = Command::new(&program);
+    if program.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Update.exe")) {
+        cmd.arg("start").arg("--");
     }
     // (no console window for Update.exe: it is a console program)
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    match Command::new(&update).arg("start").arg("--").args(std::env::args_os().skip(1)).creation_flags(CREATE_NO_WINDOW).spawn() {
+    match cmd.args(std::env::args_os().skip(1)).creation_flags(CREATE_NO_WINDOW).spawn() {
         Ok(child) => {
             // the app's window may come to the front: it was the user who started this
             let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id()) };

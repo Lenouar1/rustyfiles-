@@ -303,46 +303,13 @@ impl PositionSource for WindowsLocator {
     }
 
     fn position(&mut self) -> Fix {
-        // On a thread of its own: the request is a WinRT operation that wants a multithreaded apartment, and the wait for it is bounded
-        // here as well as by Windows' own timeout, so a service that never answers cannot hold the caller.
-        let (tx, rx) = std::sync::mpsc::channel();
-        let spawned = std::thread::Builder::new().name("rf-locate".into()).spawn(move || {
-            let _ = tx.send(ask_windows());
-        });
-        if spawned.is_err() {
-            return Fix::Unavailable;
-        }
-        rx.recv_timeout(LOCATE_TIMEOUT + Duration::from_secs(5)).unwrap_or(Fix::Unavailable)
+        // Offline build: Windows' location service is not asked.
+        Fix::Unavailable
     }
 }
 
 fn ask_windows() -> Fix {
-    use windows::Devices::Geolocation::{Geolocator, PositionAccuracy, PositionStatus};
-    use windows::Foundation::TimeSpan;
-    use windows::Win32::Foundation::E_ACCESSDENIED;
-    crate::sysstatus::init_mta();
-    let ticks = |d: Duration| TimeSpan { Duration: (d.as_nanos() / 100) as i64 };
-    let Ok(locator) = Geolocator::new() else { return Fix::Unavailable };
-    // the lowest accuracy that is offered
-    let _ = locator.SetDesiredAccuracy(PositionAccuracy::Default);
-    let answer = locator.GetGeopositionAsyncWithAgeAndTimeout(ticks(MAX_POSITION_AGE), ticks(LOCATE_TIMEOUT)).and_then(|op| op.join());
-    match answer {
-        Ok(position) => {
-            let point = position.Coordinate().and_then(|c| c.Point()).and_then(|p| p.Position());
-            match point.ok().and_then(|b| Position::from_degrees(b.Latitude, b.Longitude)) {
-                Some(p) => Fix::Found(p),
-                None => Fix::Unavailable,
-            }
-        }
-        Err(e) if e.code() == E_ACCESSDENIED => Fix::Denied,
-        Err(_) => {
-            if locator.LocationStatus().is_ok_and(|s| s == PositionStatus::Disabled) {
-                Fix::Denied
-            } else {
-                Fix::Unavailable
-            }
-        }
-    }
+    Fix::Unavailable
 }
 
 #[cfg(test)]
